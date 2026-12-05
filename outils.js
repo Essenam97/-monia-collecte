@@ -234,11 +234,19 @@
     return fichiers;
   }
 
+  // Contenu de enregistrements/locuteurs.csv pour l'export : colonnes FIXES, donc jamais de surnom
+  // (le surnom est une donnée privée, elle ne va que dans la feuille Google du responsable).
+  function csvLocuteurs(locs) {
+    var lignes = [ligneCsv(['code_locuteur', 'sexe', 'tranche_age', 'region', 'consentement'])];
+    locs.forEach(function (l) { lignes.push(ligneCsv([l.code, l.sexe, l.tranche_age, l.region, l.consentement])); });
+    return lignes.join('\n') + '\n';
+  }
+
   var api = {
     SEUILS: SEUILS, encoderWav: encoderWav, versMono: versMono, reechantillonner: reechantillonner,
     analyser: analyser, parserCsv: parserCsv, ligneCsv: ligneCsv, crc32: crc32,
     encoderUtf8: encoderUtf8, creerZip: creerZip,
-    varianteDe: varianteDe, nomFichierPrise: nomFichierPrise, fichiersDePrises: fichiersDePrises
+    csvLocuteurs: csvLocuteurs, varianteDe: varianteDe, nomFichierPrise: nomFichierPrise, fichiersDePrises: fichiersDePrises
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else racine.Outils = api;

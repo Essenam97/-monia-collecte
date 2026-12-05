@@ -26,6 +26,10 @@
       <label>Code locuteur (pas de vrai nom)
         <input id="champCode" required pattern="[A-Za-z0-9_\-]{2,20}" maxlength="20">
       </label>
+      <label>Votre surnom (pour que le responsable sache qui vous êtes)
+        <input id="champSurnom" required maxlength="40">
+      </label>
+      <p class="note">Le surnom reste privé : il n'est jamais publié avec les enregistrements.</p>
       <label>Sexe
         <select id="champSexe" required>
           <option value="">Choisir…</option><option value="F">Femme</option><option value="M">Homme</option>
@@ -53,12 +57,25 @@
     <p class="note">Pensez à exporter régulièrement : sur iPhone, Safari peut effacer les données d'un site peu utilisé.</p>
   </section>
 
+  <!-- Écran 1b : surnom à ajouter pour une fiche ancienne -->
+  <section id="ecranSurnom" hidden>
+    <h1>Votre surnom</h1>
+    <form id="formSurnom" autocomplete="off">
+      <label>Votre surnom (pour que le responsable sache qui vous êtes)
+        <input id="champSurnom2" required maxlength="40">
+      </label>
+      <p class="note">Le surnom reste privé : il n'est jamais publié avec les enregistrements.</p>
+      <button class="gros vert" type="submit">Continuer</button>
+    </form>
+  </section>
+
   <!-- Écran 2 : enregistrement -->
   <section id="ecranEnreg" hidden>
     <div id="choixPiste" hidden>
       <button type="button" id="pisteWaci" class="onglet actif">Dire en Waci</button>
       <button type="button" id="pisteFr" class="onglet">Lire en français</button>
     </div>
+    <p id="indicNuage" class="nuage" hidden></p>
     <p id="numPhrase" class="progression"></p>
     <progress id="barre" value="0" max="1"></progress>
     <p id="etatPhrase" class="etat"></p>
@@ -83,7 +100,7 @@
     </div>
     <div id="zoneAutre">
       <button id="btnAutreFacon" class="gros" type="button" hidden>+ Autre façon de dire</button>
-      <p class="note">Si on peut dire cette phrase autrement en Waci, ajoutez une autre façon.</p>
+      <p id="noteAutre" class="note" hidden>Si on peut dire cette phrase autrement en Waci, ajoutez une autre façon.</p>
     </div>
     <div class="nav">
       <button id="btnPrec" type="button" class="petit">‹ Précédente</button>
@@ -106,7 +123,7 @@
     <label class="case"><input type="checkbox" id="optFrancais">
       Enregistrer aussi la phrase française lue à voix haute (option de recherche, fichiers <code>_fr.wav</code>)</label>
     <h2>Exporter</h2>
-    <p>Crée un fichier ZIP avec tous les enregistrements de cet appareil. Rien n'est envoyé sur Internet.</p>
+    <p>Solution de secours : crée un fichier ZIP avec tous les enregistrements de cet appareil. Le surnom n'y figure pas.</p>
     <p id="infoExport" class="note"></p>
     <button id="btnPreparer" class="gros vert" type="button">Préparer l'export</button>
     <div id="zoneExport" hidden>
@@ -120,7 +137,9 @@
   </section>
 </main>
 <audio id="lecteur" hidden></audio>
+<script src="config.js"></script>
 <script src="outils.js"></script>
+<script src="envoi.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

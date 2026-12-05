@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var O = window.Outils;
-  var VERSION = '1.2';
+  var VERSION = '1.3';
   var $ = function (id) { return document.getElementById(id); };
 
   var etat = {
@@ -11,6 +11,7 @@
     temp: null,            // prise en cours, pas encore validée
     enregistre: false, confirme: false, optFrancais: false
   };
+  var envoi = null;       // file d'envoi vers Google Drive (voir envoi.js)
   var db, flux, recorder, morceaux, minuteur, debutEnreg, ctxAudio, zipPret = null;
 
   /* ---------- Base de données locale (IndexedDB) ---------- */
@@ -48,12 +49,69 @@
     var t = db.transaction(['prises', 'audios'], 'readwrite');
     var r = t.objectStore('prises').add(meta);
     r.onsuccess = function () { t.objectStore('audios').put(wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength), r.result); };
-    return fini(t).then(function () { return r.result; });
+    return fini(t).then(function () { lancerEnvoi(); return r.result; });
   }
   // Jamais de suppression : on change seulement le statut.
   function marquerRejetee(prise, motif) {
     prise.statut = 'rejetee'; prise.motif = motif;
-    var t = db.transaction('prises', 'readwrite'); t.objectStore('prises').put(prise); return fini(t);
+    var t = db.transaction('prises', 'readwrite'), st = t.objectStore('prises');
+    // On relit la version de la base pour ne pas effacer les marques d'envoi (envoye...).
+    st.get(prise.cle).onsuccess = function (e) {
+      var cur = e.target.result || prise;
+      cur.statut = 'rejetee'; cur.motif = motif; st.put(cur);
+    };
+    return fini(t).then(lancerEnvoi);
+  }
+  // Ajoute des champs à une fiche ou une prise existante (lecture puis écriture, rien n'est retiré).
+  function majChamps(magasin, cle, champs) {
+    var t = db.transaction(magasin, 'readwrite'), st = t.objectStore(magasin);
+    st.get(cle).onsuccess = function (e) {
+      var cur = e.target.result; if (!cur) return;
+      Object.keys(champs).forEach(function (k) { cur[k] = champs[k]; });
+      st.put(cur);
+    };
+    return fini(t);
+  }
+  function lancerEnvoi() { if (envoi) envoi.declencher(); }
+  // Identifiant aléatoire de l'appareil, créé une seule fois (réglage « appareil_id »).
+  function idAppareil() {
+    return lireReglage('appareil_id', null).then(function (v) {
+      if (v) return v;
+      var a = new Uint8Array(4); (window.crypto || window.msCrypto).getRandomValues(a);
+      v = Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+      return ecrireReglage('appareil_id', v).then(function () { return v; });
+    });
+  }
+  // Code aléatoire pour un nouveau locuteur : L + 4 caractères (sans 0/O/1/I pour éviter les confusions).
+  function codeAleatoire() {
+    var c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', a = new Uint8Array(4), r = 'L';
+    (window.crypto || window.msCrypto).getRandomValues(a);
+    for (var i = 0; i < 4; i++) r += c[a[i] % c.length];
+    return r;
+  }
+  function majIndicateur(n) {
+    var e = $('indicNuage');
+    if (!envoi || !envoi.actif()) { e.hidden = true; return; }
+    e.hidden = false;
+    e.textContent = n > 0 ? '☁ ' + n + ' en attente d\'envoi (pas d\'Internet ?)' : '☁ Tout est envoyé';
+    e.className = 'nuage' + (n > 0 ? ' attente' : '');
+  }
+  function initEnvoi() {
+    var cfg = window.MONIA_CONFIG || {};
+    envoi = Envoi.creer({
+      config: cfg, version: VERSION, fetch: function (u, o) { return fetch(u, o); },
+      appareil: idAppareil,
+      lireLocuteurs: function () { return dem(db.transaction('locuteurs').objectStore('locuteurs').getAll()); },
+      lirePrises: function () { return dem(db.transaction('prises').objectStore('prises').getAll()); },
+      lireAudio: lireAudio,
+      marquerLocuteur: function (code, ch) { return majChamps('locuteurs', code, ch); },
+      marquerPrise: function (cle, ch) { return majChamps('prises', cle, ch); },
+      surEtat: function (e) { majIndicateur(e.restant); }
+    });
+    if (!envoi.actif()) { majIndicateur(0); return; }
+    window.addEventListener('online', lancerEnvoi);
+    envoi.compter().then(majIndicateur);
+    lancerEnvoi();
   }
   function lireAudio(cle) { return dem(db.transaction('audios').objectStore('audios').get(cle)); }
   var MAX_VARIANTES = 5;
@@ -78,7 +136,7 @@
 
   /* ---------- Affichage ---------- */
   function montrer(nom) {
-    ['ecranLocuteur', 'ecranEnreg', 'ecranListe', 'ecranReglages'].forEach(function (e) { $(e).hidden = (e !== nom); });
+    ['ecranLocuteur', 'ecranSurnom', 'ecranEnreg', 'ecranListe', 'ecranReglages'].forEach(function (e) { $(e).hidden = (e !== nom); });
     window.scrollTo(0, 0);
   }
   function msg(t) { $('message').textContent = t || ''; }
@@ -98,12 +156,19 @@
         b.onclick = function () { choisirLocuteur(l); };
         zone.appendChild(b);
       });
-      var maxi = 0;
-      liste.forEach(function (l) { var m = /^L(\d+)$/.exec(l.code); if (m) maxi = Math.max(maxi, +m[1]); });
-      $('champCode').value = 'L' + String(maxi + 1).padStart(2, '0');
+      // Code unique entre téléphones : L + 4 caractères au hasard (modifiable).
+      var codes = {}; liste.forEach(function (l) { codes[l.code] = 1; });
+      var nouveau = codeAleatoire(); while (codes[nouveau]) nouveau = codeAleatoire();
+      $('champCode').value = nouveau;
     });
   }
   function choisirLocuteur(l) {
+    // Fiche ancienne sans surnom : on le demande avant de pouvoir enregistrer (rien n'est recréé ni perdu).
+    if (!l.surnom) {
+      etat.locuteurSurnom = l; $('champSurnom2').value = '';
+      $('infoLocuteur').textContent = 'Locuteur ' + l.code;
+      montrer('ecranSurnom'); return Promise.resolve();
+    }
     etat.locuteur = l;
     return ecrireReglage('dernier_locuteur', l.code)
       .then(chargerPrises)
@@ -118,15 +183,26 @@
         return allerA(pos);
       });
   }
+  function enregistrerSurnom(e) {
+    e.preventDefault();
+    var s = $('champSurnom2').value.trim(), l = etat.locuteurSurnom;
+    if (!s || !l) return;
+    // On ajoute le surnom à la fiche existante et on la marque « à renvoyer ».
+    majChamps('locuteurs', l.code, { surnom: s, envoye: false }).then(function () {
+      l.surnom = s; l.envoye = false; lancerEnvoi();
+      return choisirLocuteur(l);
+    });
+  }
   function creerLocuteur(e) {
     e.preventDefault();
     var code = $('champCode').value.trim();
+    if (!$('champSurnom').value.trim()) { alert('Le surnom est obligatoire.'); return; }
     dem(db.transaction('locuteurs').objectStore('locuteurs').get(code)).then(function (ex) {
       if (ex) { alert('Ce code existe déjà. Choisissez-en un autre ou touchez le bouton « Continuer ».'); return; }
-      var l = { code: code, sexe: $('champSexe').value, tranche_age: $('champAge').value,
+      var l = { code: code, surnom: $('champSurnom').value.trim(), sexe: $('champSexe').value, tranche_age: $('champAge').value,
                 region: $('champRegion').value.trim(), consentement: 'oui', date: new Date().toISOString() };
       var t = db.transaction('locuteurs', 'readwrite'); t.objectStore('locuteurs').put(l);
-      return fini(t).then(function () { return choisirLocuteur(l); });
+      return fini(t).then(function () { lancerEnvoi(); return choisirLocuteur(l); });
     });
   }
 
@@ -179,7 +255,7 @@
     $('btnValider').disabled = occupe || !etat.temp;
     $('btnRecom').disabled = occupe || !(etat.temp || a);
     $('btnPasser').disabled = occupe;
-    $('btnPasser').textContent = (a && !etat.temp) ? '» Phrase suivante' : '» Passer';
+    $('btnPasser').textContent = '» Passer';
   }
   // Barre « Façon 1 / Façon 2 … » et bouton « + Autre façon de dire » (piste Waci seulement).
   function afficherVariantes(p) {
@@ -203,6 +279,8 @@
     var peutAjouter = maxA >= 1 && maxA < MAX_VARIANTES && !etat.temp && !etat.enregistre && etat.variante <= maxA;
     $('btnAutreFacon').hidden = !(maxA >= 1 && maxA < MAX_VARIANTES);
     $('btnAutreFacon').disabled = !peutAjouter;
+    // Discret : la barre « Façon 1 / 2… » n'apparaît que s'il y a déjà plusieurs façons.
+    barre.hidden = nb < 2; $('titreVariante').hidden = nb < 2; $('noteAutre').hidden = $('btnAutreFacon').hidden;
     $('titreVariante').textContent = 'Façon ' + etat.variante + (nb > 1 ? ' / ' + nb : '');
   }
   function choisirVariante(v) {
@@ -231,6 +309,7 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
       msg("Le micro n'est pas disponible. Ouvrez l'application en HTTPS ou sur localhost (voir LISEZMOI.md)."); return;
     }
+    if (!etat.locuteur || !etat.locuteur.surnom) { msg('Le surnom est obligatoire avant d\'enregistrer.'); return; }
     abandonnerTemp('remplacée avant validation').then(function () { return obtenirFlux(); }).then(function (f) {
       var types = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'];
       var type = types.filter(function (t) { return MediaRecorder.isTypeSupported(t); })[0];
@@ -313,10 +392,10 @@
     }).then(chargerPrises).then(function () {
       msg('✓ Enregistré');
       if (etat.optFrancais && t.piste === 'waci' && t.variante === 1 && !priseActive(t.id, 'fr')) { etat.piste = 'fr'; etat.confirme = false; rafraichir(); return; }
-      // On reste sur la phrase : on peut ajouter une autre façon de la dire, ou passer à la suivante.
+      // Comme en 1.1 : on passe tout de suite à la phrase suivante.
       etat.piste = 'waci'; etat.confirme = false;
-      msg(etat.index < etat.phrases.length - 1 ? '✓ Enregistré. Ajoutez une autre façon, ou touchez « Phrase suivante ».' : 'Bravo, c\'est la dernière phrase !');
-      rafraichir();
+      if (etat.index >= etat.phrases.length - 1) { msg('Bravo, c\'est la dernière phrase !'); rafraichir(); return; }
+      return allerA(etat.index + 1).then(function () { msg('✓ Enregistré'); });
     }).catch(function (e) { msg('Erreur de sauvegarde : ' + (e && e.message || e)); });
   }
   function recommencer() {
@@ -364,9 +443,8 @@
       locs = r[0]; prises = r[1];
       if (!locs.length) throw new Error('Rien à exporter pour le moment.');
       var fichiers = [];
-      var lignes = [O.ligneCsv(['code_locuteur', 'sexe', 'tranche_age', 'region', 'consentement'])];
-      locs.forEach(function (l) { lignes.push(O.ligneCsv([l.code, l.sexe, l.tranche_age, l.region, l.consentement])); });
-      fichiers.push({ nom: 'enregistrements/locuteurs.csv', donnees: O.encoderUtf8(lignes.join('\n') + '\n') });
+      // Le surnom (donnée privée) n'est jamais écrit dans l'export.
+      fichiers.push({ nom: 'enregistrements/locuteurs.csv', donnees: O.encoderUtf8(O.csvLocuteurs(locs)) });
       var suite = Promise.resolve(), nbActives = 0, nbRejetees = 0, items = [];
       prises.forEach(function (p) {
         suite = suite.then(function () { return lireAudio(p.cle); }).then(function (ab) {
@@ -406,6 +484,7 @@
   /* ---------- Démarrage ---------- */
   function lier() {
     $('formLocuteur').onsubmit = creerLocuteur;
+    $('formSurnom').onsubmit = enregistrerSurnom;
     $('btnEnreg').onclick = demarrer; $('btnArret').onclick = arreter;
     $('btnEcoute').onclick = reecouter; $('btnValider').onclick = valider; $('btnRecom').onclick = recommencer;
     $('btnPasser').onclick = function () { allerA(etat.index + 1); };
@@ -447,7 +526,7 @@
     }).then(function (o) {
       etat.optFrancais = !!o; $('optFrancais').checked = etat.optFrancais;
       return afficherLocuteurs();
-    }).catch(function (e) {
+    }).then(function () { initEnvoi(); }).catch(function (e) {
       $('listeLocuteurs').textContent = 'Erreur : ' + (e && e.message || e) + '. Lancez l\'application avec lancer.ps1 (voir LISEZMOI.md), pas en double-cliquant sur index.html.';
       $('formLocuteur').hidden = true;
     });
