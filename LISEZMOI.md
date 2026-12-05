@@ -45,12 +45,24 @@ Les phrases sont repérées par leur numéro (id) : n'en changez pas l'ordre ni 
 
 1. Créer un locuteur (code, sexe, âge, région) et cocher le consentement.
 2. Lire la phrase, toucher Enregistrer, la dire en Waci, toucher Arrêter.
-3. Réécouter, puis Valider (passe à la phrase suivante) ou Recommencer.
+3. Réécouter, puis Valider (on reste sur la phrase ; toucher « Phrase suivante » pour continuer) ou Recommencer.
 4. L'application reprend où vous vous êtes arrêté. « Liste » permet de revenir à une phrase.
 5. Si un avertissement apparaît (trop court, silence, son saturé), refaites la prise ou touchez « Valider quand même ».
 6. Rien n'est jamais supprimé : une prise remplacée ou recommencée est gardée comme rejetée.
 
 Option (Réglages / Export) : enregistrer aussi la phrase française lue à voix haute (fichiers `_fr.wav`). Désactivée par défaut.
+
+## 4 bis. Plusieurs façons de dire une phrase (version 1.2)
+
+En Waci, une phrase peut souvent se dire de plusieurs façons. Quand une phrase a une prise validée, le bouton
+« + Autre façon de dire » permet d'enregistrer une variante (Façon 2, 3… jusqu'à 5). Les boutons « Façon 1 », « Façon 2 »…
+permettent de passer de l'une à l'autre, de les réécouter ou de les recommencer. Recommencer ne concerne que la façon affichée ;
+valider une façon ne touche jamais aux autres. Les prises recommencées sont gardées comme rejetées (jamais supprimées).
+Les enregistrements faits avant la version 1.2 sont la « Façon 1 » : rien ne change pour eux. Le compteur de progression
+compte les phrases qui ont au moins la Façon 1.
+
+Format d'export des variantes : Façon 1 = `<id>.wav` (comme avant), Façon n = `<id>_v<n>.wav`, et un fichier
+`enregistrements/<code>/prises.csv` (colonnes `id_phrase,variante,piste,fichier,duree_s,date`) liste les prises actives.
 
 ## 5. Exporter
 
@@ -58,8 +70,9 @@ Réglages / Export > Préparer l'export > Partager (iPhone) ou Télécharger le 
 Le ZIP contient :
 
 - `enregistrements/locuteurs.csv`
-- `enregistrements/<code>/<id>.wav` (et `<id>_fr.wav` si l'option est active)
-- `enregistrements/_rejetes/<code>/<id>_<numéro>.wav`
+- `enregistrements/<code>/<id>.wav` (et `<id>_fr.wav` si l'option est active, `<id>_v2.wav`… pour les autres façons)
+- `enregistrements/<code>/prises.csv`
+- `enregistrements/_rejetes/<code>/<id>_<numéro>.wav` (`<id>_v2_<numéro>.wav` pour une autre façon)
 
 Pour l'ajouter au projet, extraire le ZIP dans `C:\Users\HP\Desktop\MONIA` (fusionner les dossiers). Si `locuteurs.csv` existe déjà, ne l'écrasez pas : copiez-y seulement les nouvelles lignes.
 

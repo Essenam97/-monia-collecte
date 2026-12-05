@@ -187,10 +187,58 @@
     return morceaux;
   }
 
+  /* ---------- Variantes et noms de fichiers d'export ---------- */
+
+  // Les anciennes prises n'ont pas de champ « variante » : c'est la variante 1.
+  function varianteDe(prise) {
+    var v = parseInt(prise && prise.variante, 10);
+    return v >= 1 ? v : 1;
+  }
+
+  // Nom du fichier d'une prise (sans dossier). Variante 1 : <id>.wav ; variante n : <id>_v<n>.wav.
+  // La piste française garde son nom <id>_fr.wav.
+  function nomFichierPrise(prise) {
+    var v = varianteDe(prise);
+    var suff = prise.piste === 'fr' ? '_fr' : (v >= 2 ? '_v' + v : '');
+    return prise.id_phrase + suff + '.wav';
+  }
+
+  // items : [{ prise: {...}, donnees: Uint8Array }] (prises dont l'audio existe).
+  // Retourne la liste des fichiers du ZIP : audios, et un prises.csv par locuteur (prises actives).
+  // Les prises rejetées vont dans _rejetes/<code>/ (la clé unique évite toute collision).
+  function fichiersDePrises(items) {
+    var fichiers = [], parCode = {};
+    items.forEach(function (it) {
+      var p = it.prise, nom = nomFichierPrise(p);
+      if (p.statut === 'active') {
+        fichiers.push({ nom: 'enregistrements/' + p.code + '/' + nom, donnees: it.donnees });
+        (parCode[p.code] = parCode[p.code] || []).push({ p: p, nom: nom });
+      } else {
+        fichiers.push({ nom: 'enregistrements/_rejetes/' + p.code + '/' + nom.replace(/\.wav$/, '') + '_' + p.cle + '.wav', donnees: it.donnees });
+      }
+    });
+    Object.keys(parCode).sort().forEach(function (code) {
+      var l = parCode[code];
+      l.sort(function (a, b) {
+        if (a.p.id_phrase !== b.p.id_phrase) return a.p.id_phrase < b.p.id_phrase ? -1 : 1;
+        if (varianteDe(a.p) !== varianteDe(b.p)) return varianteDe(a.p) - varianteDe(b.p);
+        return a.p.piste < b.p.piste ? -1 : (a.p.piste > b.p.piste ? 1 : 0);
+      });
+      var lignes = [ligneCsv(['id_phrase', 'variante', 'piste', 'fichier', 'duree_s', 'date'])];
+      l.forEach(function (x) {
+        lignes.push(ligneCsv([x.p.id_phrase, varianteDe(x.p), x.p.piste === 'fr' ? 'fr' : 'waci', x.nom,
+                              typeof x.p.duree === 'number' ? x.p.duree.toFixed(2) : '', x.p.date || '']));
+      });
+      fichiers.push({ nom: 'enregistrements/' + code + '/prises.csv', donnees: encoderUtf8(lignes.join('\n') + '\n') });
+    });
+    return fichiers;
+  }
+
   var api = {
     SEUILS: SEUILS, encoderWav: encoderWav, versMono: versMono, reechantillonner: reechantillonner,
     analyser: analyser, parserCsv: parserCsv, ligneCsv: ligneCsv, crc32: crc32,
-    encoderUtf8: encoderUtf8, creerZip: creerZip
+    encoderUtf8: encoderUtf8, creerZip: creerZip,
+    varianteDe: varianteDe, nomFichierPrise: nomFichierPrise, fichiersDePrises: fichiersDePrises
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else racine.Outils = api;

@@ -2,11 +2,11 @@
 (function () {
   'use strict';
   var O = window.Outils;
-  var VERSION = '1.1';
+  var VERSION = '1.2';
   var $ = function (id) { return document.getElementById(id); };
 
   var etat = {
-    phrases: [], locuteur: null, index: 0, piste: 'waci',
+    phrases: [], locuteur: null, index: 0, piste: 'waci', variante: 1,
     prises: [],            // métadonnées des prises du locuteur courant
     temp: null,            // prise en cours, pas encore validée
     enregistre: false, confirme: false, optFrancais: false
@@ -56,12 +56,24 @@
     var t = db.transaction('prises', 'readwrite'); t.objectStore('prises').put(prise); return fini(t);
   }
   function lireAudio(cle) { return dem(db.transaction('audios').objectStore('audios').get(cle)); }
-  function priseActive(id, piste) {
+  var MAX_VARIANTES = 5;
+  // Prise active d'une phrase pour une piste et une variante (1 par défaut).
+  // Les anciennes prises sans champ « variante » comptent comme variante 1.
+  function priseActive(id, piste, variante) {
+    variante = variante || 1;
     for (var i = 0; i < etat.prises.length; i++) {
       var p = etat.prises[i];
-      if (p.id_phrase === id && p.piste === piste && p.statut === 'active') return p;
+      if (p.id_phrase === id && p.piste === piste && p.statut === 'active' && O.varianteDe(p) === variante) return p;
     }
     return null;
+  }
+  // Plus grand numéro de variante ayant une prise active en Waci (0 s'il n'y en a aucune).
+  function maxVarianteActive(id) {
+    var m = 0;
+    etat.prises.forEach(function (p) {
+      if (p.id_phrase === id && p.piste === 'waci' && p.statut === 'active') m = Math.max(m, O.varianteDe(p));
+    });
+    return m;
   }
 
   /* ---------- Affichage ---------- */
@@ -129,14 +141,14 @@
     return sauverPrise(metaDe(t, 'rejetee', motif), t.wav).then(chargerPrises);
   }
   function metaDe(t, statut, motif) {
-    return { code: etat.locuteur.code, id_phrase: t.id, piste: t.piste, statut: statut, motif: motif || '',
+    return { code: etat.locuteur.code, id_phrase: t.id, piste: t.piste, variante: t.variante || 1, statut: statut, motif: motif || '',
              date: new Date().toISOString(), duree: t.analyse.duree, avertissements: t.analyse.avertissements };
   }
   function allerA(i) {
     if (etat.enregistre) return Promise.resolve();
     return abandonnerTemp('non validée').then(function () {
       etat.index = Math.max(0, Math.min(etat.phrases.length - 1, i));
-      etat.piste = 'waci'; etat.confirme = false;
+      etat.piste = 'waci'; etat.variante = 1; etat.confirme = false;
       return ecrireReglage('pos_' + etat.locuteur.code, etat.index);
     }).then(rafraichir);
   }
@@ -150,7 +162,8 @@
     var faites = nbFaites();
     $('numPhrase').textContent = 'Phrase ' + (etat.index + 1) + ' / ' + etat.phrases.length + '  -  faites : ' + faites;
     $('barre').max = etat.phrases.length; $('barre').value = faites;
-    var a = priseActive(p.id, etat.piste);
+    var a = priseActive(p.id, etat.piste, etat.variante);
+    afficherVariantes(p);
     $('etatPhrase').textContent = a ? '✓ Déjà enregistrée (' + a.duree.toFixed(1) + ' s)' : '';
     $('duree').textContent = etat.temp ? 'Nouvelle prise : ' + etat.temp.analyse.duree.toFixed(1) + ' s' : '';
     var av = $('avertissements'); av.textContent = '';
@@ -166,6 +179,44 @@
     $('btnValider').disabled = occupe || !etat.temp;
     $('btnRecom').disabled = occupe || !(etat.temp || a);
     $('btnPasser').disabled = occupe;
+    $('btnPasser').textContent = (a && !etat.temp) ? '» Phrase suivante' : '» Passer';
+  }
+  // Barre « Façon 1 / Façon 2 … » et bouton « + Autre façon de dire » (piste Waci seulement).
+  function afficherVariantes(p) {
+    var zone = $('zoneVariantes');
+    var waci = etat.piste === 'waci';
+    zone.hidden = !waci;
+    if (!waci) return;
+    var maxA = maxVarianteActive(p.id);
+    var nb = Math.max(maxA, etat.variante, 1);
+    var barre = $('barreVariantes'); barre.textContent = '';
+    for (var v = 1; v <= nb; v++) {
+      (function (v) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'varBtn' + (v === etat.variante ? ' actif' : '') + (priseActive(p.id, 'waci', v) ? ' fait' : '');
+        b.textContent = 'Façon ' + v; b.disabled = etat.enregistre;
+        b.onclick = function () { choisirVariante(v); };
+        barre.appendChild(b);
+      })(v);
+    }
+    // Le bouton d'ajout n'apparaît que si la phrase a déjà une prise validée.
+    var peutAjouter = maxA >= 1 && maxA < MAX_VARIANTES && !etat.temp && !etat.enregistre && etat.variante <= maxA;
+    $('btnAutreFacon').hidden = !(maxA >= 1 && maxA < MAX_VARIANTES);
+    $('btnAutreFacon').disabled = !peutAjouter;
+    $('titreVariante').textContent = 'Façon ' + etat.variante + (nb > 1 ? ' / ' + nb : '');
+  }
+  function choisirVariante(v) {
+    if (etat.enregistre || v === etat.variante) return;
+    abandonnerTemp('non validée').then(function () { etat.variante = v; etat.confirme = false; msg(''); rafraichir(); });
+  }
+  function ajouterVariante() {
+    if (etat.enregistre) return;
+    var v = maxVarianteActive(phraseCourante().id) + 1;
+    if (v > MAX_VARIANTES) return;
+    abandonnerTemp('non validée').then(function () {
+      etat.variante = v; etat.confirme = false;
+      msg('Façon ' + v + ' : dites la phrase autrement en Waci, puis enregistrez.'); rafraichir();
+    });
   }
 
   /* ---------- Micro et conversion ---------- */
@@ -237,7 +288,7 @@
     blob.arrayBuffer().then(decoder).then(versMono16k).then(function (ech) {
       var wav = O.encoderWav(ech, 16000);
       var url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
-      etat.temp = { id: phraseCourante().id, piste: etat.piste, wav: wav, url: url, analyse: O.analyser(ech, 16000) };
+      etat.temp = { id: phraseCourante().id, piste: etat.piste, variante: etat.piste === 'waci' ? etat.variante : 1, wav: wav, url: url, analyse: O.analyser(ech, 16000) };
       msg(etat.temp.analyse.avertissements.length ? 'Vérifiez l\'avertissement ci-dessous.' : 'Réécoutez, puis validez.');
       rafraichir();
     }).catch(function (e) { msg('Erreur de conversion audio : ' + (e && e.message || e)); rafraichir(); });
@@ -246,7 +297,7 @@
   function jouer(url) { var l = $('lecteur'); l.src = url; l.play().catch(function (e) { msg('Lecture impossible : ' + e.message); }); }
   function reecouter() {
     if (etat.temp) { jouer(etat.temp.url); return; }
-    var a = priseActive(phraseCourante().id, etat.piste);
+    var a = priseActive(phraseCourante().id, etat.piste, etat.variante);
     if (!a) return;
     lireAudio(a.cle).then(function (ab) { jouer(URL.createObjectURL(new Blob([ab], { type: 'audio/wav' }))); });
   }
@@ -255,20 +306,22 @@
     if (t.analyse.avertissements.length && !etat.confirme) {
       etat.confirme = true; msg('Si c\'est correct, touchez « Valider quand même ».'); rafraichir(); return;
     }
-    var ancienne = priseActive(t.id, t.piste);
+    var ancienne = priseActive(t.id, t.piste, t.variante);
     (ancienne ? marquerRejetee(ancienne, 'remplacée') : Promise.resolve()).then(function () {
       etat.temp = null;
       return sauverPrise(metaDe(t, 'active'), t.wav);
     }).then(chargerPrises).then(function () {
       msg('✓ Enregistré');
-      if (etat.optFrancais && t.piste === 'waci' && !priseActive(t.id, 'fr')) { etat.piste = 'fr'; etat.confirme = false; rafraichir(); return; }
-      if (etat.index < etat.phrases.length - 1) return allerA(etat.index + 1).then(function () { msg('✓ Enregistré. Phrase suivante.'); });
-      msg('Bravo, c\'était la dernière phrase !'); rafraichir();
+      if (etat.optFrancais && t.piste === 'waci' && t.variante === 1 && !priseActive(t.id, 'fr')) { etat.piste = 'fr'; etat.confirme = false; rafraichir(); return; }
+      // On reste sur la phrase : on peut ajouter une autre façon de la dire, ou passer à la suivante.
+      etat.piste = 'waci'; etat.confirme = false;
+      msg(etat.index < etat.phrases.length - 1 ? '✓ Enregistré. Ajoutez une autre façon, ou touchez « Phrase suivante ».' : 'Bravo, c\'est la dernière phrase !');
+      rafraichir();
     }).catch(function (e) { msg('Erreur de sauvegarde : ' + (e && e.message || e)); });
   }
   function recommencer() {
     var p = etat.temp ? abandonnerTemp('recommencé') : (function () {
-      var a = priseActive(phraseCourante().id, etat.piste);
+      var a = priseActive(phraseCourante().id, etat.piste, etat.variante);
       return a ? marquerRejetee(a, 'recommencé').then(chargerPrises) : Promise.resolve();
     })();
     p.then(function () { etat.confirme = false; msg('Vous pouvez enregistrer à nouveau.'); rafraichir(); });
@@ -314,17 +367,16 @@
       var lignes = [O.ligneCsv(['code_locuteur', 'sexe', 'tranche_age', 'region', 'consentement'])];
       locs.forEach(function (l) { lignes.push(O.ligneCsv([l.code, l.sexe, l.tranche_age, l.region, l.consentement])); });
       fichiers.push({ nom: 'enregistrements/locuteurs.csv', donnees: O.encoderUtf8(lignes.join('\n') + '\n') });
-      var suite = Promise.resolve(), nbActives = 0, nbRejetees = 0;
+      var suite = Promise.resolve(), nbActives = 0, nbRejetees = 0, items = [];
       prises.forEach(function (p) {
         suite = suite.then(function () { return lireAudio(p.cle); }).then(function (ab) {
           if (!ab) return;
-          var suff = p.piste === 'fr' ? '_fr' : '', nom;
-          if (p.statut === 'active') { nom = 'enregistrements/' + p.code + '/' + p.id_phrase + suff + '.wav'; nbActives++; }
-          else { nom = 'enregistrements/_rejetes/' + p.code + '/' + p.id_phrase + suff + '_' + p.cle + '.wav'; nbRejetees++; }
-          fichiers.push({ nom: nom, donnees: new Uint8Array(ab) });
+          if (p.statut === 'active') nbActives++; else nbRejetees++;
+          items.push({ prise: p, donnees: new Uint8Array(ab) });
         });
       });
-      return suite.then(function () { return { fichiers: fichiers, a: nbActives, r: nbRejetees }; });
+      // Noms des fichiers et prises.csv : voir outils.js (fichiersDePrises).
+      return suite.then(function () { return { fichiers: fichiers.concat(O.fichiersDePrises(items)), a: nbActives, r: nbRejetees }; });
     }).then(function (res) {
       var blob = new Blob(O.creerZip(res.fichiers), { type: 'application/zip' });
       var nom = 'monia_export_' + horodatage() + '.zip';
@@ -359,6 +411,7 @@
     $('btnPasser').onclick = function () { allerA(etat.index + 1); };
     $('btnSuiv').onclick = function () { allerA(etat.index + 1); };
     $('btnPrec').onclick = function () { allerA(etat.index - 1); };
+    $('btnAutreFacon').onclick = ajouterVariante;
     $('btnListe').onclick = afficherListe;
     $('btnListeRetour').onclick = function () { montrer('ecranEnreg'); rafraichir(); };
     $('btnEcouter').onclick = ecouterPhrase;

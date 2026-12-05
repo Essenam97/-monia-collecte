@@ -1,6 +1,6 @@
 ﻿/* Service worker : permet de rouvrir l'application sans Internet.
    Stratégie : on répond avec la copie locale, et on la met à jour en arrière-plan. */
-var CACHE = 'monia-collecte-v2';
+var CACHE = 'monia-collecte-v3';
 var FICHIERS = ['./', 'index.html', 'style.css', 'app.js', 'outils.js', 'data/phrases.csv'];
 
 self.addEventListener('install', function (e) {
