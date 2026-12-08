@@ -1,8 +1,8 @@
-﻿/* MONIA - application de collecte (HTML/JS pur, tout reste sur l'appareil). */
+/* MONIA - application de collecte (HTML/JS pur, tout reste sur l'appareil). */
 (function () {
   'use strict';
   var O = window.Outils;
-  var VERSION = '1.3';
+  var VERSION = '1.4';
   var $ = function (id) { return document.getElementById(id); };
 
   var etat = {
@@ -152,7 +152,7 @@
       var zone = $('listeLocuteurs'); zone.textContent = '';
       liste.forEach(function (l) {
         var b = document.createElement('button');
-        b.type = 'button'; b.className = 'locuteurBtn'; b.textContent = 'Continuer : ' + l.code;
+        b.type = 'button'; b.className = 'locuteurBtn'; b.textContent = 'Continuer : ' + (l.surnom ? l.surnom + ' (' + l.code + ')' : l.code);
         b.onclick = function () { choisirLocuteur(l); };
         zone.appendChild(b);
       });
@@ -178,7 +178,7 @@
           pos = 0;
           for (var i = 0; i < etat.phrases.length; i++) if (!priseActive(etat.phrases[i].id, 'waci')) { pos = i; break; }
         }
-        $('infoLocuteur').textContent = 'Locuteur ' + l.code;
+        $('infoLocuteur').textContent = l.surnom + ' (' + l.code + ')';
         montrer('ecranEnreg');
         return allerA(pos);
       });
